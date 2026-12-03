@@ -43,6 +43,15 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -d "$ANDROID_HOME/cmdline-tools" ]; then
+            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1 || true)
+            if [ -n "$SDKMANAGER" ]; then
+              yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            fi
+          fi
+
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
@@ -85,10 +94,12 @@ jobs:
           name: ${{ steps.release_meta.outputs.title }}
           body: |
             Automated Debug APK build for **Mary Kom Paint (Hapur)**.
+            - Repository: `digvijaygarg131-source/MARY-KOM-PAINT-apk`
             - Commit: `${{ github.sha }}`
             - Direct Download: **MaryKomPaint-debug.apk**
           files: |
             release-artifacts/MaryKomPaint-debug.apk
+          overwrite_files: true
           make_latest: true
           prerelease: false
         env:

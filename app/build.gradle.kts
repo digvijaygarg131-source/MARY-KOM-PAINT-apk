@@ -68,8 +68,6 @@ android {
   }
 }
 
-// Unused external plugins removed so the app runs 100% locally without API keys.
-
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
   // implementation(platform(libs.firebase.bom))
