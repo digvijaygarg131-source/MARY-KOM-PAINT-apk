@@ -18,13 +18,16 @@ import com.example.data.model.ShippingProfile
 import com.example.data.model.StoreOwnerConfig
 import com.example.data.model.UiState
 import com.example.data.repository.PaintOrderRepository
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -58,8 +61,12 @@ data class InquiryFormState(
     val errorMessage: String? = null
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class StoreViewModel(
-    private val repository: PaintOrderRepository
+    private val repository: PaintOrderRepository,
+    private val currentUserId: String,
+    private val userDisplayName: String,
+    val isVerifiedAdmin: Boolean
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
@@ -103,10 +110,14 @@ class StoreViewModel(
         .map { items -> items.sumOf { it.totalLitres } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), 0)
 
-    private val _checkoutForm = MutableStateFlow(CheckoutFormState())
+    private val _checkoutForm = MutableStateFlow(
+        CheckoutFormState(customerName = userDisplayName)
+    )
     val checkoutForm: StateFlow<CheckoutFormState> = _checkoutForm.asStateFlow()
 
-    private val _inquiryForm = MutableStateFlow(InquiryFormState())
+    private val _inquiryForm = MutableStateFlow(
+        InquiryFormState(customerName = userDisplayName)
+    )
     val inquiryForm: StateFlow<InquiryFormState> = _inquiryForm.asStateFlow()
 
     private val _lastPlacedOrder = MutableStateFlow<PaintOrder?>(null)
@@ -115,7 +126,7 @@ class StoreViewModel(
     private val _lastSubmittedInquiry = MutableStateFlow<PaintInquiry?>(null)
     val lastSubmittedInquiry: StateFlow<PaintInquiry?> = _lastSubmittedInquiry.asStateFlow()
 
-    private val _ownerModeEnabled = MutableStateFlow(false)
+    private val _ownerModeEnabled = MutableStateFlow(isVerifiedAdmin)
     val ownerModeEnabled: StateFlow<Boolean> = _ownerModeEnabled.asStateFlow()
 
     private val _actionError = MutableStateFlow<String?>(null)
@@ -128,12 +139,19 @@ class StoreViewModel(
             initialValue = StoreOwnerConfig()
         )
 
-    val ordersState: StateFlow<UiState<List<PaintOrder>>> = repository.observeOrders()
-        .map<List<PaintOrder>, UiState<List<PaintOrder>>> { UiState.Success(it) }
-        .catch { error ->
-            if (error is CancellationException) throw error
-            Log.w(TAG, "Error observing orders", error)
-            emit(UiState.Error(error.localizedMessage ?: "Failed to load orders"))
+    val ordersState: StateFlow<UiState<List<PaintOrder>>> = _ownerModeEnabled
+        .flatMapLatest { adminView ->
+            repository.observeOrders(currentUserId, isAdminView = isVerifiedAdmin && adminView)
+                .map<List<PaintOrder>, UiState<List<PaintOrder>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing orders", rootError)
+                    emit(UiState.Error(rootError.localizedMessage ?: "Failed to load orders"))
+                }
         }
         .stateIn(
             scope = viewModelScope,
@@ -141,12 +159,19 @@ class StoreViewModel(
             initialValue = UiState.Loading
         )
 
-    val inquiriesState: StateFlow<UiState<List<PaintInquiry>>> = repository.observeInquiries()
-        .map<List<PaintInquiry>, UiState<List<PaintInquiry>>> { UiState.Success(it) }
-        .catch { error ->
-            if (error is CancellationException) throw error
-            Log.w(TAG, "Error observing inquiries", error)
-            emit(UiState.Error(error.localizedMessage ?: "Failed to load inquiries"))
+    val inquiriesState: StateFlow<UiState<List<PaintInquiry>>> = _ownerModeEnabled
+        .flatMapLatest { adminView ->
+            repository.observeInquiries(currentUserId, isAdminView = isVerifiedAdmin && adminView)
+                .map<List<PaintInquiry>, UiState<List<PaintInquiry>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing inquiries", rootError)
+                    emit(UiState.Error(rootError.localizedMessage ?: "Failed to load inquiries"))
+                }
         }
         .stateIn(
             scope = viewModelScope,
@@ -160,7 +185,7 @@ class StoreViewModel(
 
     private fun loadSavedProfile() {
         viewModelScope.launch {
-            val saved: ShippingProfile? = repository.loadSavedShippingProfile()
+            val saved: ShippingProfile? = repository.loadSavedShippingProfile(currentUserId)
             if (saved != null) {
                 _checkoutForm.update { form ->
                     form.copy(
@@ -370,7 +395,9 @@ class StoreViewModel(
     }
 
     fun toggleOwnerMode(enabled: Boolean) {
-        _ownerModeEnabled.value = enabled
+        if (isVerifiedAdmin) {
+            _ownerModeEnabled.value = enabled
+        }
     }
 
     fun updateOrderStatus(orderId: String, status: OrderStatus) {

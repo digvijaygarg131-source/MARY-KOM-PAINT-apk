@@ -1,8 +1,13 @@
 package com.example.data.model
 
 import androidx.annotation.DrawableRes
+import androidx.annotation.Keep
 import androidx.compose.runtime.Immutable
 import com.example.R
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
 
 enum class PaintCategory(val title: String, val subtitle: String) {
     ALL("All Products", "Complete Mary Kom Paint Range"),
@@ -80,8 +85,11 @@ data class CartItem(
 }
 
 @Immutable
+@Keep
+@IgnoreExtraProperties
 data class PaintOrder(
-    val id: String = "",
+    @DocumentId val id: String = "",
+    val userId: String = "",
     val orderNumber: String = "",
     val customerName: String = "",
     val customerPhone: String = "",
@@ -90,18 +98,23 @@ data class PaintOrder(
     val state: String = "",
     val pincode: String = "",
     val itemsSummary: String = "",
+    val lineItems: List<String> = emptyList(),
+    val itemCount: Long = 0L,
     val totalLitres: Double = 0.0,
     val totalAmount: Double = 0.0,
     val paymentMethod: String = PaymentMethod.COD.wireValue,
     val status: String = OrderStatus.PENDING.wireValue,
     val notes: String? = null,
-    val createdAtMillis: Long = System.currentTimeMillis(),
-    val updatedAtMillis: Long = System.currentTimeMillis()
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 @Immutable
+@Keep
+@IgnoreExtraProperties
 data class PaintInquiry(
-    val id: String = "",
+    @DocumentId val id: String = "",
+    val userId: String = "",
     val inquiryNumber: String = "",
     val customerName: String = "",
     val customerPhone: String = "",
@@ -111,20 +124,23 @@ data class PaintInquiry(
     val estimatedQuantity: String = "",
     val message: String = "",
     val status: String = InquiryStatus.NEW.wireValue,
-    val createdAtMillis: Long = System.currentTimeMillis(),
-    val updatedAtMillis: Long = System.currentTimeMillis()
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 @Immutable
+@Keep
+@IgnoreExtraProperties
 data class ShippingProfile(
-    val id: String = "default",
+    @DocumentId val id: String = "",
+    val userId: String = "",
     val customerName: String = "",
     val customerPhone: String = "",
     val addressLine: String = "",
     val city: String = "",
     val state: String = "",
     val pincode: String = "",
-    val updatedAtMillis: Long = System.currentTimeMillis()
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 @Immutable

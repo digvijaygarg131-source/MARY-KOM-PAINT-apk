@@ -192,7 +192,10 @@ fun ShopScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(vertical = 2.dp)
                     ) {
-                        items(PaintCategory.entries) { category ->
+                        items(
+                            items = PaintCategory.entries,
+                            key = { it.name }
+                        ) { category ->
                             val selected = selectedCategory == category
                             FilterChip(
                                 selected = selected,

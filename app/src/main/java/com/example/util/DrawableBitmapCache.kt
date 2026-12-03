@@ -10,24 +10,41 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 object DrawableBitmapCache {
     private val cache = ConcurrentHashMap<Int, ImageBitmap>()
+    private val decodeLocks = ConcurrentHashMap<Int, Mutex>()
 
     fun getCached(@DrawableRes resId: Int): ImageBitmap? = cache[resId]
 
     suspend fun loadAsync(context: Context, @DrawableRes resId: Int): ImageBitmap? {
         cache[resId]?.let { return it }
-        return withContext(Dispatchers.IO) {
-            cache[resId]?.let { return@withContext it }
-            val opts = BitmapFactory.Options().apply {
-                inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+        val appCtx = context.applicationContext
+        val lock = decodeLocks.getOrPut(resId) { Mutex() }
+        return lock.withLock {
+            cache[resId]?.let { return@withLock it }
+            withContext(Dispatchers.IO) {
+                cache[resId]?.let { return@withContext it }
+                val opts = BitmapFactory.Options().apply {
+                    inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+                }
+                val bitmap = BitmapFactory.decodeResource(appCtx.resources, resId, opts)
+                bitmap?.asImageBitmap()?.also { cached ->
+                    cache.putIfAbsent(resId, cached)
+                }
             }
-            val bitmap = BitmapFactory.decodeResource(context.resources, resId, opts)
-            bitmap?.asImageBitmap()?.also { cached ->
-                cache.putIfAbsent(resId, cached)
+        }
+    }
+
+    suspend fun preloadDrawables(context: Context, vararg resIds: Int) {
+        val appCtx = context.applicationContext
+        withContext(Dispatchers.IO) {
+            for (resId in resIds) {
+                loadAsync(appCtx, resId)
             }
         }
     }

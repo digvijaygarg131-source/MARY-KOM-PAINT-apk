@@ -85,6 +85,7 @@ fun OrdersInquiriesScreen(
     ordersStateFlow: StateFlow<UiState<List<PaintOrder>>>,
     inquiriesStateFlow: StateFlow<UiState<List<PaintInquiry>>>,
     ownerConfig: StoreOwnerConfig,
+    isVerifiedAdmin: Boolean,
     ownerModeEnabled: Boolean,
     onToggleOwnerMode: (Boolean) -> Unit,
     onUpdateOrderStatus: (String, OrderStatus) -> Unit,
@@ -191,48 +192,50 @@ fun OrdersInquiriesScreen(
             }
         }
 
-        // Owner Dashboard Toggle
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = AmberContainer)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+        // Verified Admin Owner Dashboard Toggle
+        if (isVerifiedAdmin) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = AmberContainer)
                 ) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.AdminPanelSettings,
-                            contentDescription = null,
-                            tint = OnAmberContainer
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "Owner Mode (${ownerConfig.ownerName})",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = OnAmberContainer
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AdminPanelSettings,
+                                contentDescription = null,
+                                tint = OnAmberContainer
                             )
-                            Text(
-                                text = "Update order & inquiry statuses",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = OnAmberContainer.copy(alpha = 0.85f)
-                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Owner Mode (All Shop Orders)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = OnAmberContainer
+                                )
+                                Text(
+                                    text = "View & manage all customer orders across India",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = OnAmberContainer.copy(alpha = 0.85f)
+                                )
+                            }
                         }
+                        Switch(
+                            checked = ownerModeEnabled,
+                            onCheckedChange = onToggleOwnerMode,
+                            modifier = Modifier.testTag("owner_mode_switch")
+                        )
                     }
-                    Switch(
-                        checked = ownerModeEnabled,
-                        onCheckedChange = onToggleOwnerMode,
-                        modifier = Modifier.testTag("owner_mode_switch")
-                    )
                 }
             }
         }
@@ -284,7 +287,7 @@ fun OrdersInquiriesScreen(
                             OrderHistoryCard(
                                 order = order,
                                 ownerConfig = ownerConfig,
-                                isAdminView = ownerModeEnabled,
+                                isAdminView = isVerifiedAdmin && ownerModeEnabled,
                                 onUpdateStatus = { status -> onUpdateOrderStatus(order.id, status) }
                             )
                         }
@@ -316,7 +319,7 @@ fun OrdersInquiriesScreen(
                             InquiryHistoryCard(
                                 inquiry = inquiry,
                                 ownerConfig = ownerConfig,
-                                isAdminView = ownerModeEnabled,
+                                isAdminView = isVerifiedAdmin && ownerModeEnabled,
                                 onUpdateStatus = { status -> onUpdateInquiryStatus(inquiry.id, status) }
                             )
                         }
@@ -350,9 +353,12 @@ private fun OrderHistoryCard(
 ) {
     val context = LocalContext.current
     val status = OrderStatus.fromWire(order.status)
-    val dispatchText = OwnerDispatchHelper.buildOrderDispatchText(order, ownerConfig)
-    val dateLabel = remember(order.createdAtMillis) {
-        orderDateFormatter.get()?.format(Date(order.createdAtMillis)) ?: ""
+    val dispatchText = remember(order.id, order.status, ownerConfig) {
+        OwnerDispatchHelper.buildOrderDispatchText(order, ownerConfig)
+    }
+    val dateLabel = remember(order.createdAt) {
+        val date = order.createdAt?.toDate() ?: Date()
+        orderDateFormatter.get()?.format(date) ?: ""
     }
 
     Card(
@@ -487,7 +493,9 @@ private fun InquiryHistoryCard(
 ) {
     val context = LocalContext.current
     val status = InquiryStatus.fromWire(inquiry.status)
-    val dispatchText = OwnerDispatchHelper.buildInquiryDispatchText(inquiry, ownerConfig)
+    val dispatchText = remember(inquiry.id, inquiry.status, ownerConfig) {
+        OwnerDispatchHelper.buildInquiryDispatchText(inquiry, ownerConfig)
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),

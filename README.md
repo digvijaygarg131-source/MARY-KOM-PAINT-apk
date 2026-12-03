@@ -11,6 +11,6 @@ Official e-commerce and bulk order Android app for **Mary Kom Paint (Hapur)** wi
 ## Automated GitHub Actions Workflow
 
 Every push to `main` or `master` (or any `v*` tag, or manual trigger in the **Actions** tab) automatically:
-1. Restores `debug.keystore` from `debug.keystore.base64` for consistent APK signing.
+1. Restores the registered `debug.keystore` from `debug.keystore.base64` so Firebase & Google Sign-In work out of the box.
 2. Runs `./gradlew assembleDebug`.
 3. Uploads `MaryKomPaint-debug.apk` as a workflow artifact and publishes it to the **Latest Release** for direct phone installation.

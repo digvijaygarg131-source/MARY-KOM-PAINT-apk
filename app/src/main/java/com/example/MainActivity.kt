@@ -5,8 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.RequestQuote
@@ -38,13 +39,16 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,25 +57,39 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.authStateFlow
+import com.example.auth.signOut
 import com.example.data.repository.PaintOrderRepository
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CartCheckoutScreen
 import com.example.ui.screens.InquiryScreen
 import com.example.ui.screens.OrdersInquiriesScreen
 import com.example.ui.screens.ShopScreen
 import com.example.ui.theme.MaryKomPaintTheme
+import com.example.ui.theme.NavyDeep
 import com.example.ui.viewmodel.StoreViewModel
 import com.example.util.DrawableBitmapCache
 import com.example.util.OwnerDispatchHelper
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class StoreTab(
     val label: String,
@@ -88,28 +106,109 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val appCtx = applicationContext
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { Firebase.auth }
+            runCatching {
+                val databaseId = appCtx.getString(R.string.firestore_database_id)
+                FirebaseFirestore.getInstance(databaseId)
+            }
+            DrawableBitmapCache.preloadDrawables(
+                appCtx,
+                R.drawable.img_launcher_logo,
+                R.drawable.img_hero_banner,
+                R.drawable.img_wood_coatings,
+                R.drawable.img_paint_thinners,
+                R.drawable.img_melamine_finishes
+            )
+        }
         setContent {
             MaryKomPaintTheme {
-                MainStoreScaffold()
+                AppNavigation()
             }
+        }
+    }
+}
+
+@Composable
+fun AppNavigation(auth: FirebaseAuth? = null) {
+    val resolvedAuth by produceState(initialValue = auth, key1 = auth) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) { Firebase.auth }
+        }
+    }
+    val activeAuth = resolvedAuth
+    if (activeAuth == null) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = NavyDeep
+        ) {}
+        return
+    }
+
+    val currentUser by activeAuth.authStateFlow().collectAsStateWithLifecycle(initialValue = activeAuth.currentUser)
+    val user = currentUser
+
+    if (user == null) {
+        AuthScreen(onAuthSuccess = {})
+    } else {
+        val uid = user.uid
+        val displayName = user.displayName ?: ""
+        val isVerifiedAdmin = user.isEmailVerified &&
+            user.email.equals("nitingarg148@gmail.com", ignoreCase = true)
+
+        key(uid) {
+            MainStoreScaffold(
+                currentUserId = uid,
+                userDisplayName = displayName,
+                isVerifiedAdmin = isVerifiedAdmin
+            )
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainStoreScaffold() {
+fun MainStoreScaffold(
+    currentUserId: String,
+    userDisplayName: String,
+    isVerifiedAdmin: Boolean
+) {
     val context = LocalContext.current
+    val appCtx = context.applicationContext
+    val databaseId = remember(appCtx) { appCtx.getString(R.string.firestore_database_id) }
+    val firestoreDb by produceState<FirebaseFirestore?>(initialValue = null, key1 = databaseId) {
+        value = withContext(Dispatchers.IO) {
+            FirebaseFirestore.getInstance(databaseId)
+        }
+    }
+    val readyDb = firestoreDb
+    if (readyDb == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        )
+        return
+    }
+
     val scope = rememberCoroutineScope()
+    val credentialManagerLazy = remember(context) { lazy { CredentialManager.create(context) } }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val viewModel: StoreViewModel = viewModel(
+        key = currentUserId,
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                StoreViewModel(repository = PaintOrderRepository(app))
+                StoreViewModel(
+                    repository = PaintOrderRepository(readyDb, app),
+                    currentUserId = currentUserId,
+                    userDisplayName = userDisplayName,
+                    isVerifiedAdmin = isVerifiedAdmin
+                )
             }
         }
     )
@@ -118,11 +217,13 @@ fun MainStoreScaffold() {
     val saveableStateHolder = rememberSaveableStateHolder()
 
     LaunchedEffect(Unit) {
-        val appCtx = context.applicationContext
-        launch { DrawableBitmapCache.loadAsync(appCtx, R.drawable.img_hero_banner) }
-        launch { DrawableBitmapCache.loadAsync(appCtx, R.drawable.img_wood_coatings) }
-        launch { DrawableBitmapCache.loadAsync(appCtx, R.drawable.img_paint_thinners) }
-        launch { DrawableBitmapCache.loadAsync(appCtx, R.drawable.img_melamine_finishes) }
+        DrawableBitmapCache.preloadDrawables(
+            appCtx,
+            R.drawable.img_hero_banner,
+            R.drawable.img_wood_coatings,
+            R.drawable.img_paint_thinners,
+            R.drawable.img_melamine_finishes
+        )
     }
 
     val products by viewModel.filteredProducts.collectAsStateWithLifecycle()
@@ -152,9 +253,20 @@ fun MainStoreScaffold() {
         activeTab = StoreTab.SHOP
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 600.dp
+    val density = LocalDensity.current
+    var useNavRail by remember { mutableStateOf(false) }
 
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { size ->
+                val widthDp = with(density) { size.width.toDp() }
+                val shouldUseRail = widthDp >= 600.dp
+                if (useNavRail != shouldUseRail) {
+                    useNavRail = shouldUseRail
+                }
+            }
+    ) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
@@ -203,6 +315,18 @@ fun MainStoreScaffold() {
                                     tint = Color.White
                                 )
                             }
+                        }
+                        IconButton(
+                            onClick = {
+                                signOut(credentialManager = credentialManagerLazy.value, scope = scope)
+                            },
+                            modifier = Modifier.testTag("sign_out_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = "Sign Out",
+                                tint = Color.White
+                            )
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -322,6 +446,7 @@ fun MainStoreScaffold() {
                                 ordersStateFlow = viewModel.ordersState,
                                 inquiriesStateFlow = viewModel.inquiriesState,
                                 ownerConfig = ownerConfig,
+                                isVerifiedAdmin = isVerifiedAdmin,
                                 ownerModeEnabled = ownerModeEnabled,
                                 onToggleOwnerMode = viewModel::toggleOwnerMode,
                                 onUpdateOrderStatus = viewModel::updateOrderStatus,

@@ -4,11 +4,9 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.example.data.local.InquiryEntity
-import com.example.data.local.OrderEntity
-import com.example.data.local.PaintDatabase
-import com.example.data.local.PaintStoreDao
-import com.example.data.local.ShippingProfileEntity
+import com.example.R
+import com.example.data.firebase.OperationType
+import com.example.data.firebase.handleFirestoreError
 import com.example.data.model.CartItem
 import com.example.data.model.InquiryStatus
 import com.example.data.model.OrderStatus
@@ -17,26 +15,45 @@ import com.example.data.model.PaintOrder
 import com.example.data.model.PaymentMethod
 import com.example.data.model.ShippingProfile
 import com.example.data.model.StoreOwnerConfig
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import java.util.UUID
+import kotlinx.coroutines.tasks.await
 import kotlin.random.Random
 
 private val Context.storeDataStore by preferencesDataStore(name = "mary_kom_paint_prefs")
 
 class PaintOrderRepository(
-    private val dao: PaintStoreDao,
-    private val appContext: Context
+    private val db: FirebaseFirestore,
+    private val appContext: Context,
+    private val auth: FirebaseAuth = Firebase.auth
 ) {
     constructor(context: Context) : this(
-        dao = PaintDatabase.getInstance(context).paintStoreDao(),
+        db = FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        ),
         appContext = context.applicationContext
     )
 
     private object PrefKeys {
         val OWNER_NAME = stringPreferencesKey("owner_name")
         val OWNER_PHONE = stringPreferencesKey("owner_phone")
+    }
+
+    private fun requireUserId(): String {
+        return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Please sign in with Google before accessing orders.")
     }
 
     fun observeOwnerConfig(): Flow<StoreOwnerConfig> = appContext.storeDataStore.data.map { prefs ->
@@ -65,18 +82,79 @@ class PaintOrderRepository(
         Result.failure(e)
     }
 
-    fun observeOrders(): Flow<List<PaintOrder>> =
-        dao.observeOrders().map { entities -> entities.map { it.toDomain() } }
+    fun observeOrders(userId: String, isAdminView: Boolean): Flow<List<PaintOrder>> = flow {
+        val uid = userId.takeIf { it.isNotBlank() } ?: requireUserId()
+        val path = "orders"
+        val query = if (isAdminView) {
+            db.collection(path)
+        } else {
+            db.collection(path).whereEqualTo("userId", uid)
+        }
+        emitAll(
+            query.snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        PaintOrder::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
 
-    fun observeInquiries(): Flow<List<PaintInquiry>> =
-        dao.observeInquiries().map { entities -> entities.map { it.toDomain() } }
+    fun observeInquiries(userId: String, isAdminView: Boolean): Flow<List<PaintInquiry>> = flow {
+        val uid = userId.takeIf { it.isNotBlank() } ?: requireUserId()
+        val path = "inquiries"
+        val query = if (isAdminView) {
+            db.collection(path)
+        } else {
+            db.collection(path).whereEqualTo("userId", uid)
+        }
+        emitAll(
+            query.snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        PaintInquiry::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
 
-    suspend fun loadSavedShippingProfile(): ShippingProfile? {
+    suspend fun loadSavedShippingProfile(userId: String): ShippingProfile? {
+        val uid = userId.takeIf { it.isNotBlank() } ?: return null
+        val path = "users/$uid/shipping/default"
         return try {
-            dao.getDefaultShippingProfile()?.toDomain()
+            db.collection("users").document(uid)
+                .collection("shipping").document("default")
+                .get()
+                .await()
+                .toObject(ShippingProfile::class.java)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
             null
         }
     }
@@ -93,7 +171,9 @@ class PaintOrderRepository(
         notes: String?,
         saveAddress: Boolean
     ): Result<PaintOrder> {
+        var docPath = "orders"
         return try {
+            val uid = requireUserId()
             val cleanName = customerName.trim()
             val cleanPhone = customerPhone.filter { it.isDigit() }
             val cleanAddress = addressLine.trim()
@@ -110,54 +190,83 @@ class PaintOrderRepository(
             require(cleanPin.length == 6) { "Enter a valid 6-digit pincode." }
             require(cartItems.isNotEmpty() && cartItems.size <= 25) { "Cart must contain 1 to 25 items." }
 
-            val now = System.currentTimeMillis()
-            val orderId = UUID.randomUUID().toString()
+            val docRef = db.collection("orders").document()
+            docPath = docRef.path
             val orderNumber = "MKP-${Random.nextInt(1000, 9999)}"
             val itemsSummary = cartItems.joinToString(", ") {
                 "${it.product.name} (${it.quantity} × ${it.unit.shortLabel})"
             }.take(1000)
+            val lineItems = cartItems.map { it.toLineItemWire() }
             val totalLitres = cartItems.sumOf { it.totalLitres }.toDouble()
             val totalAmount = cartItems.sumOf { it.totalPrice }.toDouble()
 
-            val entity = OrderEntity(
-                id = orderId,
-                orderNumber = orderNumber,
-                customerName = cleanName,
-                customerPhone = cleanPhone,
-                addressLine = cleanAddress,
-                city = cleanCity,
-                state = cleanState,
-                pincode = cleanPin,
-                itemsSummary = itemsSummary,
-                totalLitres = totalLitres,
-                totalAmount = totalAmount,
-                paymentMethod = paymentMethod.wireValue,
-                status = OrderStatus.PENDING.wireValue,
-                notes = cleanNotes,
-                createdAtMillis = now,
-                updatedAtMillis = now
-            )
-            dao.insertOrder(entity)
-
-            if (saveAddress) {
-                dao.saveShippingProfile(
-                    ShippingProfileEntity(
-                        id = "default",
-                        customerName = cleanName,
-                        customerPhone = cleanPhone,
-                        addressLine = cleanAddress,
-                        city = cleanCity,
-                        state = cleanState,
-                        pincode = cleanPin,
-                        updatedAtMillis = now
-                    )
-                )
+            val payload = buildMap<String, Any> {
+                put("userId", uid)
+                put("orderNumber", orderNumber)
+                put("customerName", cleanName)
+                put("customerPhone", cleanPhone)
+                put("addressLine", cleanAddress)
+                put("city", cleanCity)
+                put("state", cleanState)
+                put("pincode", cleanPin)
+                put("itemsSummary", itemsSummary)
+                put("lineItems", lineItems)
+                put("itemCount", cartItems.size.toLong())
+                put("totalLitres", totalLitres)
+                put("totalAmount", totalAmount)
+                put("paymentMethod", paymentMethod.wireValue)
+                put("status", OrderStatus.PENDING.wireValue)
+                if (cleanNotes != null) {
+                    put("notes", cleanNotes.take(400))
+                }
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
             }
 
-            Result.success(entity.toDomain())
+            docRef.set(payload).await()
+
+            if (saveAddress) {
+                val shippingPayload = mapOf(
+                    "userId" to uid,
+                    "customerName" to cleanName,
+                    "customerPhone" to cleanPhone,
+                    "addressLine" to cleanAddress,
+                    "city" to cleanCity,
+                    "state" to cleanState,
+                    "pincode" to cleanPin,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                db.collection("users").document(uid)
+                    .collection("shipping").document("default")
+                    .set(shippingPayload)
+                    .await()
+            }
+
+            Result.success(
+                PaintOrder(
+                    id = docRef.id,
+                    userId = uid,
+                    orderNumber = orderNumber,
+                    customerName = cleanName,
+                    customerPhone = cleanPhone,
+                    addressLine = cleanAddress,
+                    city = cleanCity,
+                    state = cleanState,
+                    pincode = cleanPin,
+                    itemsSummary = itemsSummary,
+                    lineItems = lineItems,
+                    itemCount = cartItems.size.toLong(),
+                    totalLitres = totalLitres,
+                    totalAmount = totalAmount,
+                    paymentMethod = paymentMethod.wireValue,
+                    status = OrderStatus.PENDING.wireValue,
+                    notes = cleanNotes
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
@@ -171,7 +280,9 @@ class PaintOrderRepository(
         estimatedQuantity: String,
         message: String
     ): Result<PaintInquiry> {
+        var docPath = "inquiries"
         return try {
+            val uid = requireUserId()
             val cleanName = customerName.trim()
             val cleanPhone = customerPhone.filter { it.isDigit() }
             val cleanCity = city.trim()
@@ -188,47 +299,88 @@ class PaintOrderRepository(
             require(cleanQty.length in 1..80) { "Enter estimated quantity." }
             require(cleanMessage.length in 3..600) { "Enter inquiry message (at least 3 characters)." }
 
-            val now = System.currentTimeMillis()
-            val entity = InquiryEntity(
-                id = UUID.randomUUID().toString(),
-                inquiryNumber = "INQ-${Random.nextInt(1000, 9999)}",
-                customerName = cleanName,
-                customerPhone = cleanPhone,
-                city = cleanCity,
-                state = cleanState,
-                productInterest = cleanProduct,
-                estimatedQuantity = cleanQty,
-                message = cleanMessage,
-                status = InquiryStatus.NEW.wireValue,
-                createdAtMillis = now,
-                updatedAtMillis = now
+            val docRef = db.collection("inquiries").document()
+            docPath = docRef.path
+            val inquiryNumber = "INQ-${Random.nextInt(1000, 9999)}"
+
+            val payload = mapOf(
+                "userId" to uid,
+                "inquiryNumber" to inquiryNumber,
+                "customerName" to cleanName,
+                "customerPhone" to cleanPhone,
+                "city" to cleanCity,
+                "state" to cleanState,
+                "productInterest" to cleanProduct,
+                "estimatedQuantity" to cleanQty,
+                "message" to cleanMessage,
+                "status" to InquiryStatus.NEW.wireValue,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
             )
-            dao.insertInquiry(entity)
-            Result.success(entity.toDomain())
+            docRef.set(payload).await()
+
+            Result.success(
+                PaintInquiry(
+                    id = docRef.id,
+                    userId = uid,
+                    inquiryNumber = inquiryNumber,
+                    customerName = cleanName,
+                    customerPhone = cleanPhone,
+                    city = cleanCity,
+                    state = cleanState,
+                    productInterest = cleanProduct,
+                    estimatedQuantity = cleanQty,
+                    message = cleanMessage,
+                    status = InquiryStatus.NEW.wireValue
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
 
-    suspend fun updateOrderStatus(orderId: String, newStatus: OrderStatus): Result<Unit> = try {
-        require(orderId.isNotBlank()) { "Invalid order ID" }
-        dao.updateOrderStatus(orderId, newStatus.wireValue, System.currentTimeMillis())
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+    suspend fun updateOrderStatus(orderId: String, newStatus: OrderStatus): Result<Unit> {
+        val docPath = "orders/$orderId"
+        return try {
+            requireUserId()
+            require(orderId.isNotBlank()) { "Invalid order ID" }
+            db.collection("orders").document(orderId)
+                .update(
+                    mapOf(
+                        "status" to newStatus.wireValue,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
     }
 
-    suspend fun updateInquiryStatus(inquiryId: String, newStatus: InquiryStatus): Result<Unit> = try {
-        require(inquiryId.isNotBlank()) { "Invalid inquiry ID" }
-        dao.updateInquiryStatus(inquiryId, newStatus.wireValue, System.currentTimeMillis())
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+    suspend fun updateInquiryStatus(inquiryId: String, newStatus: InquiryStatus): Result<Unit> {
+        val docPath = "inquiries/$inquiryId"
+        return try {
+            requireUserId()
+            require(inquiryId.isNotBlank()) { "Invalid inquiry ID" }
+            db.collection("inquiries").document(inquiryId)
+                .update(
+                    mapOf(
+                        "status" to newStatus.wireValue,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
     }
 }
