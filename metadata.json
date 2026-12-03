@@ -1,0 +1,6 @@
+{
+  "name": "Mary Kom Paint",
+  "description": "Amazon-style e-commerce and bulk order app for Mary Kom Paint (Hapur) featuring wood coatings, paint thinners, melamine finishes, All-India delivery, COD/Paytm checkout, and direct owner order dispatch.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

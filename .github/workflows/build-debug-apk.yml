@@ -1,0 +1,95 @@
+name: Build Debug APK & Publish Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-debug-apk:
+    name: Build Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore Android debug keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+            echo "Restored debug.keystore from debug.keystore.base64"
+          else
+            echo "debug.keystore.base64 not found; generating fallback debug.keystore"
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Prepare APK for Release
+        run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "Error: Debug APK not found at $APK_PATH"
+            exit 1
+          fi
+          mkdir -p release-artifacts
+          cp "$APK_PATH" "release-artifacts/MaryKomPaint-debug.apk"
+          ls -lh release-artifacts/MaryKomPaint-debug.apk
+
+      - name: Upload Debug APK Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MaryKomPaint-debug-apk
+          path: release-artifacts/MaryKomPaint-debug.apk
+          retention-days: 30
+
+      - name: Determine Release Tag
+        id: release_meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            echo "title=Mary Kom Paint ${GITHUB_REF_NAME} (Debug APK)" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=latest-debug" >> "$GITHUB_OUTPUT"
+            echo "title=Mary Kom Paint — Latest Debug APK" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish Debug APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: ${{ steps.release_meta.outputs.title }}
+          body: |
+            Automated Debug APK build for **Mary Kom Paint (Hapur)**.
+            - Commit: `${{ github.sha }}`
+            - Direct Download: **MaryKomPaint-debug.apk**
+          files: |
+            release-artifacts/MaryKomPaint-debug.apk
+          make_latest: true
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

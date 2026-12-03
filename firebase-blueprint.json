@@ -1,0 +1,248 @@
+{
+  "entities": {
+    "PaintOrder": {
+      "title": "PaintOrder",
+      "description": "Customer order placed for Mary Kom Paint products with All-India delivery and COD or Paytm payment.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated customer Firebase Auth UID"
+        },
+        "orderNumber": {
+          "type": "string",
+          "description": "Human-readable order code e.g. MKP-4821"
+        },
+        "customerName": {
+          "type": "string",
+          "description": "Full name of the customer"
+        },
+        "customerPhone": {
+          "type": "string",
+          "description": "Customer 10-15 digit mobile number"
+        },
+        "addressLine": {
+          "type": "string",
+          "description": "Street, house/shop number, and landmark"
+        },
+        "city": {
+          "type": "string",
+          "description": "Delivery city or town"
+        },
+        "state": {
+          "type": "string",
+          "description": "Delivery state in India"
+        },
+        "pincode": {
+          "type": "string",
+          "description": "6-digit Indian postal pincode"
+        },
+        "itemsSummary": {
+          "type": "string",
+          "description": "Readable summary of products, units, and quantities"
+        },
+        "lineItems": {
+          "type": "array",
+          "description": "Bounded list of serialized line item strings (max 25)"
+        },
+        "itemCount": {
+          "type": "integer",
+          "description": "Total number of distinct order lines"
+        },
+        "totalLitres": {
+          "type": "number",
+          "description": "Total volume in litres across all items"
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Total payable order amount in INR"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["COD", "Paytm"],
+          "description": "Selected checkout payment method"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Confirmed", "Dispatched", "Delivered", "Cancelled"],
+          "description": "Current order fulfillment status"
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional delivery or packaging instructions"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when order was created (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when order was last updated (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "orderNumber",
+        "customerName",
+        "customerPhone",
+        "addressLine",
+        "city",
+        "state",
+        "pincode",
+        "itemsSummary",
+        "lineItems",
+        "itemCount",
+        "totalLitres",
+        "totalAmount",
+        "paymentMethod",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaintInquiry": {
+      "title": "PaintInquiry",
+      "description": "Customer bulk order or custom paint inquiry sent to Mary Kom Paint owner.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated customer Firebase Auth UID"
+        },
+        "inquiryNumber": {
+          "type": "string",
+          "description": "Human-readable inquiry code e.g. INQ-2041"
+        },
+        "customerName": {
+          "type": "string",
+          "description": "Customer or contractor name"
+        },
+        "customerPhone": {
+          "type": "string",
+          "description": "Customer mobile number"
+        },
+        "city": {
+          "type": "string",
+          "description": "Customer city"
+        },
+        "state": {
+          "type": "string",
+          "description": "Customer state"
+        },
+        "productInterest": {
+          "type": "string",
+          "description": "Product name or category of interest"
+        },
+        "estimatedQuantity": {
+          "type": "string",
+          "description": "Estimated litres, buckets, or drums needed"
+        },
+        "message": {
+          "type": "string",
+          "description": "Inquiry details or quotation request"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["New", "Contacted", "Closed"],
+          "description": "Inquiry follow-up status"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when inquiry was created (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when inquiry was last updated (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "inquiryNumber",
+        "customerName",
+        "customerPhone",
+        "city",
+        "state",
+        "productInterest",
+        "estimatedQuantity",
+        "message",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShippingProfile": {
+      "title": "ShippingProfile",
+      "description": "Saved customer delivery address for fast checkout across India.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated user UID"
+        },
+        "customerName": {
+          "type": "string",
+          "description": "Saved customer full name"
+        },
+        "customerPhone": {
+          "type": "string",
+          "description": "Saved mobile number"
+        },
+        "addressLine": {
+          "type": "string",
+          "description": "Saved street address"
+        },
+        "city": {
+          "type": "string",
+          "description": "Saved city"
+        },
+        "state": {
+          "type": "string",
+          "description": "Saved state"
+        },
+        "pincode": {
+          "type": "string",
+          "description": "Saved 6-digit pincode"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was updated (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "customerName",
+        "customerPhone",
+        "addressLine",
+        "city",
+        "state",
+        "pincode",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/orders/{orderId}": {
+      "schema": {
+        "$ref": "#/entities/PaintOrder"
+      },
+      "description": "Customer orders readable by owning customer or verified store admin Nitin Garg"
+    },
+    "/inquiries/{inquiryId}": {
+      "schema": {
+        "$ref": "#/entities/PaintInquiry"
+      },
+      "description": "Bulk paint inquiries readable by owning customer or verified store admin Nitin Garg"
+    },
+    "/users/{userId}/shipping/{profileId}": {
+      "schema": {
+        "$ref": "#/entities/ShippingProfile"
+      },
+      "description": "User-isolated saved shipping address for fast checkout"
+    }
+  }
+}
